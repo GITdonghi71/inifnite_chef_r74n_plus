@@ -1,5 +1,5 @@
 
-(function (root) {
+(function () {
   "use strict";
 
   const MOD = "fantasy_liquid_lab";
@@ -781,4 +781,4 @@
     }
   }
 
-})(typeof globalThis !== "undefined" ? globalThis : this);
+})
