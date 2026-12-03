@@ -839,39 +839,41 @@
   // ------------------------------------------------------------
 
   function registerGameTool() {
-    if (typeof addTool !== "function") {
-      console.warn(
-        "[Chef Judge] addTool non disponibile. Uso il pannello autonomo."
-      );
-      return false;
-    }
+  try {
+    addTool("chef_judge", {
+      name: "Chef Judge",
+      shape: "star",
+      color: "#b28cff",
+      spin: false,
 
-    try {
-      addTool("chef_judge", {
-        name: "Chef Judge",
-        shape: "star",
-        color: "#b28cff",
-        spin: false,
+      onSelect() {
+        openPanel();
+      },
 
-        onSelect() {
-          openPanel();
-        },
+      func() {
+        openPanel();
+      }
+    });
 
-        func() {
-          openPanel();
-        }
-      });
+    const button = document.getElementById(
+      "button-chef_judge"
+    );
 
-      return true;
-
-    } catch (error) {
+    if (!button) {
       console.error(
-        "[Chef Judge] Registrazione tool non riuscita:",
-        error
+        "[Chef Judge] Pulsante non creato nella toolbar."
       );
       return false;
     }
+
+    console.log("[Chef Judge] Icona installata nella toolbar.");
+    return true;
+
+  } catch (error) {
+    console.error("[Chef Judge] Errore:", error);
+    return false;
   }
+}
 
   // ------------------------------------------------------------
   // API PUBBLICA
