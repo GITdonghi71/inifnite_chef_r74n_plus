@@ -669,11 +669,35 @@
         return;
     }
 
-    addTool(TOOL_ID, {
-        func: function (placed) {
-            compose(placed);
+    
+addTool("dish_composer_tester", {
+    shape: "food",
+
+    onSelect: function () {
+        console.log("[DCT] Tool selezionato!");
+        alert("Dish Composer & Tester: tool selezionato.");
+    },
+
+    whileOn: function () {
+        console.log("[DCT] Tool attivo.");
+    },
+
+    onClick: function (x, y) {
+        console.log("[DCT] Click alle coordinate:", x, y);
+    },
+
+    func: function (placed) {
+        console.log("[DCT] FUNZIONE ESEGUITA!");
+        console.log("[DCT] Oggetto ricevuto:", placed);
+
+        if (placed) {
+            console.log("[DCT] Proprietà:", Object.keys(placed));
+        } else {
+            console.warn("[DCT] Nessun oggetto ricevuto.");
         }
-    });
+    }
+});
+
 
     console.log(
         "[Dish Composer & Tester] v" + VERSION + " caricato."
