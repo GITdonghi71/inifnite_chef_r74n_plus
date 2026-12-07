@@ -3,7 +3,7 @@
     "use strict";
 
     const W = window;
-    const VERSION = 4;
+    const VERSION = 5;
     const TOOL_ID = "automatic_cakes";
     const PANEL_ID = "automatic-cakes-panel";
 
@@ -219,8 +219,7 @@
             }
         }
 
-        // Cerca anche eventuali definizioni registrate
-        // che corrispondono direttamente all'oggetto.
+        // Cerca l'oggetto direttamente nel catalogo.
         for (const id of Object.keys(W.ingredients)) {
             if (W.ingredients[id] === placed) {
                 return id;
@@ -313,7 +312,6 @@
             return baseId;
         }
 
-        // Evita di sovrascrivere un ingrediente di un'altra mod.
         let index = 2;
         let candidate = baseId + "_" + index;
 
@@ -326,51 +324,139 @@
     }
 
     // --------------------------------------------------
-    // COLORE PROCEDURALE
+    // LETTURA DEI COLORI DEGLI INGREDIENTI
     // --------------------------------------------------
 
-    function hashString(text) {
-        let hash = 2166136261;
+    function parseIngredientColor(value) {
+        if (typeof value !== "string") return null;
 
-        for (let i = 0; i < text.length; i++) {
-            hash ^= text.charCodeAt(i);
-            hash = Math.imul(hash, 16777619);
+        let color = value.trim();
+
+        // Formato esadecimale breve: #ABC
+        if (/^#[0-9a-f]{3}$/i.test(color)) {
+            color = "#" +
+                color[1] + color[1] +
+                color[2] + color[2] +
+                color[3] + color[3];
         }
 
-        return hash >>> 0;
+        // Formato esadecimale completo: #AABBCC
+        if (/^#[0-9a-f]{6}$/i.test(color)) {
+            return {
+                r: parseInt(color.slice(1, 3), 16),
+                g: parseInt(color.slice(3, 5), 16),
+                b: parseInt(color.slice(5, 7), 16)
+            };
+        }
+
+        // Supporto per colori CSS come rgb(), hsl()
+        // e nomi di colori riconosciuti dal browser.
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+
+        if (!context) return null;
+
+        context.fillStyle = "#000000";
+        context.fillStyle = color;
+
+        const normalized = context.fillStyle;
+
+        if (/^#[0-9a-f]{6}$/i.test(normalized)) {
+            return {
+                r: parseInt(normalized.slice(1, 3), 16),
+                g: parseInt(normalized.slice(3, 5), 16),
+                b: parseInt(normalized.slice(5, 7), 16)
+            };
+        }
+
+        return null;
     }
 
-    function createCakeColor(parts) {
-        const hashes = parts.map(id => hashString(id));
+    function getIngredientColor(placed) {
+        const definition = getDefinition(placed);
 
-        let hueX = 0;
-        let hueY = 0;
-        let saturation = 0;
-        let lightness = 0;
+        if (!definition) return null;
 
-        hashes.forEach(hash => {
-            const hue = (hash % 360) * Math.PI / 180;
+        const candidates = [
+            definition.color,
+            placed.color,
+            definition.color2,
+            placed.color2,
+            definition.color3,
+            placed.color3
+        ];
 
-            hueX += Math.cos(hue);
-            hueY += Math.sin(hue);
+        for (const candidate of candidates) {
+            const parsed = parseIngredientColor(candidate);
 
-            saturation += 45 + ((hash >>> 8) % 31);
-            lightness += 40 + ((hash >>> 16) % 21);
+            if (parsed) {
+                return parsed;
+            }
+        }
+
+        return null;
+    }
+
+    // --------------------------------------------------
+    // MEDIA ESACDECIMALE DEI COLORI
+    // --------------------------------------------------
+
+    function createCakeColor(ingredients) {
+        let totalR = 0;
+        let totalG = 0;
+        let totalB = 0;
+        let count = 0;
+
+        ingredients.forEach(ingredient => {
+            const color = getIngredientColor(ingredient);
+
+            if (!color) {
+                console.warn(
+                    "[Automatic Cakes] Colore non trovato:",
+                    getId(ingredient),
+                    "- uso grigio neutro."
+                );
+
+                totalR += 128;
+                totalG += 128;
+                totalB += 128;
+            } else {
+                totalR += color.r;
+                totalG += color.g;
+                totalB += color.b;
+            }
+
+            count++;
         });
 
-        const count = hashes.length || 1;
+        count = Math.max(1, count);
 
-        let hue = Math.atan2(hueY, hueX) * 180 / Math.PI;
-        if (hue < 0) hue += 360;
+        const r = Math.round(totalR / count);
+        const g = Math.round(totalG / count);
+        const b = Math.round(totalB / count);
 
-        saturation = Math.round(saturation / count);
-        lightness = Math.round(lightness / count);
-        hue = Math.round(hue);
+        function toHex(value) {
+            return value.toString(16).padStart(2, "0");
+        }
+
+        const averageColor =
+            "#" + toHex(r) + toHex(g) + toHex(b);
+
+        console.log("[Automatic Cakes] Media RGB:", {
+            r: r,
+            g: g,
+            b: b
+        });
+
+        console.log(
+            "[Automatic Cakes] Colore esadecimale:",
+            averageColor
+        );
 
         return {
-            color: `hsl(${hue}, ${saturation}%, ${lightness}%)`,
-            color2: `hsl(${(hue + 18) % 360}, ${saturation}%, ${Math.min(85, lightness + 12)}%)`,
-            color3: `hsl(${(hue + 340) % 360}, ${Math.max(25, saturation - 10)}%, ${Math.max(25, lightness - 12)}%)`
+            color: averageColor,
+            color2: averageColor,
+            color3: averageColor
         };
     }
 
@@ -415,27 +501,29 @@
         }
 
         const cakeId = createUniqueCakeId(parts);
-        const colors = createCakeColor(parts);
+
+        // Il colore deriva dai colori reali di tutti gli oggetti.
+        // Non viene calcolato tramite parts[].
+        const colors = createCakeColor(state.selected);
 
         const cakeDefinition = {
             name: cakeId,
             id: cakeId,
 
-            // Forma e dimensioni
+            // Forma e dimensioni maggiorate.
             shape: "cylinder",
-            size: 1.5,
-            scale: 1.5,
+            size: 2.5,
+            scale: 2.5,
 
-            // Colori derivati da tutti i componenti
+            // Media dei colori di tutti gli ingredienti.
             color: colors.color,
             color2: colors.color2,
             color3: colors.color3,
 
-            // Componenti originali e derivati
-            parts: parts.slice(),
+            // Conserva l'identità dei componenti.
             cakeIngredients: parts.slice(),
 
-            // Stato della preparazione
+            // Stato della preparazione.
             type: "solid",
             cake: true,
             baked: true,
@@ -447,8 +535,6 @@
         try {
             W.addIngredient(cakeId, cakeDefinition);
 
-            // Alcune implementazioni dell'API non aggiornano
-            // immediatamente l'oggetto globale.
             if (!W.ingredients[cakeId]) {
                 W.ingredients[cakeId] = cakeDefinition;
             }
@@ -481,7 +567,7 @@
         const anchorY = dough.y;
         const anchorR = dough.r;
 
-        // Rimuove tutti gli oggetti selezionati.
+        // Rimuove tutti gli ingredienti selezionati.
         for (let i = objects.length - 1; i >= 0; i--) {
             if (state.selected.includes(objects[i])) {
                 objects.splice(i, 1);
@@ -512,9 +598,10 @@
         console.log("------------------------------------");
         console.log("[Automatic Cakes] TORTA CREATA");
         console.log("[Automatic Cakes] ID finale:", cakeId);
-        console.log("[Automatic Cakes] Parts:", parts);
+        console.log("[Automatic Cakes] Ingredienti:", parts);
         console.log("[Automatic Cakes] Numero componenti:", parts.length);
-        console.log("[Automatic Cakes] Colori:", colors);
+        console.log("[Automatic Cakes] Colore medio:", colors.color);
+        console.log("[Automatic Cakes] Dimensione:", 2.5);
         console.log("------------------------------------");
 
         state.phase = "done";
@@ -526,7 +613,7 @@
             "Torta pronta! ID: " + cakeId;
 
         panel.querySelector("#ac-progress").textContent =
-            "Tutti gli ingredienti selezionati sono stati sostituiti dalla torta.";
+            "Tutti gli ingredienti sono stati sostituiti dalla torta.";
 
         setTimeout(function () {
             reset();
@@ -599,9 +686,7 @@
         }
 
         if (state.phase === "extras") {
-            // NESSUNA lista di ingredienti consentiti.
-            // Accetta ingredienti base, mod, derivati,
-            // trasformati e creati da strumenti esterni.
+            // Accetta qualsiasi ingrediente con un ID recuperabile.
             state.selected.push(placed);
 
             console.log(
@@ -658,7 +743,8 @@
     };
 
     console.log("[Automatic Cakes] Versione " + VERSION + " caricata.");
-    console.log("[Automatic Cakes] Riconoscimento ingredienti universale attivo.");
+    console.log("[Automatic Cakes] Riconoscimento universale attivo.");
+    console.log("[Automatic Cakes] Media RGB esadecimale attiva.");
     console.log("[Automatic Cakes] Tool registrato:", TOOL_ID);
 
 })();
