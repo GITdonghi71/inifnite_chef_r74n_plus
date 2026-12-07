@@ -3,7 +3,7 @@
     "use strict";
 
     const W = window;
-    const VERSION = 5;
+    const VERSION = 6;
     const TOOL_ID = "automatic_cakes";
     const PANEL_ID = "automatic-cakes-panel";
 
@@ -150,8 +150,8 @@
             progress.textContent =
                 "Ingredienti aggiuntivi: " +
                 (state.selected.length - 2) + " / " + state.extraCount;
-        } else {
-            instructions.textContent = "Preparazione della torta...";
+        } else if (state.phase === "done") {
+            instructions.textContent = "Preparazione completata!";
         }
     }
 
@@ -219,7 +219,6 @@
             }
         }
 
-        // Cerca l'oggetto direttamente nel catalogo.
         for (const id of Object.keys(W.ingredients)) {
             if (W.ingredients[id] === placed) {
                 return id;
@@ -324,15 +323,92 @@
     }
 
     // --------------------------------------------------
-    // LETTURA DEI COLORI DEGLI INGREDIENTI
+    // CONVERSIONE DEI COLORI
     // --------------------------------------------------
 
+    function clampColor(value) {
+        value = Number(value);
+
+        if (!Number.isFinite(value)) return null;
+
+        return Math.max(0, Math.min(255, Math.round(value)));
+    }
+
     function parseIngredientColor(value) {
+        if (value === null || value === undefined) return null;
+
+        // Array RGB: [255, 120, 50]
+        if (Array.isArray(value) && value.length >= 3) {
+            const r = clampColor(value[0]);
+            const g = clampColor(value[1]);
+            const b = clampColor(value[2]);
+
+            if (r === null || g === null || b === null) return null;
+
+            return { r, g, b };
+        }
+
+        // Oggetto RGB.
+        if (typeof value === "object") {
+            if (
+                value.r !== undefined &&
+                value.g !== undefined &&
+                value.b !== undefined
+            ) {
+                const r = clampColor(value.r);
+                const g = clampColor(value.g);
+                const b = clampColor(value.b);
+
+                if (r === null || g === null || b === null) return null;
+
+                return { r, g, b };
+            }
+
+            if (
+                value.red !== undefined &&
+                value.green !== undefined &&
+                value.blue !== undefined
+            ) {
+                const r = clampColor(value.red);
+                const g = clampColor(value.green);
+                const b = clampColor(value.blue);
+
+                if (r === null || g === null || b === null) return null;
+
+                return { r, g, b };
+            }
+
+            if (value.hex !== undefined) {
+                return parseIngredientColor(value.hex);
+            }
+
+            if (value.color !== undefined) {
+                return parseIngredientColor(value.color);
+            }
+
+            return null;
+        }
+
+        // Numero esadecimale: 0xFF8844 oppure 16746564.
+        if (typeof value === "number" && Number.isFinite(value)) {
+            const n = Math.round(value) >>> 0;
+
+            if (n <= 0xFFFFFF) {
+                return {
+                    r: (n >> 16) & 255,
+                    g: (n >> 8) & 255,
+                    b: n & 255
+                };
+            }
+
+            return null;
+        }
+
         if (typeof value !== "string") return null;
 
         let color = value.trim();
 
-        // Formato esadecimale breve: #ABC
+        // HEX breve: #ABC
         if (/^#[0-9a-f]{3}$/i.test(color)) {
             color = "#" +
                 color[1] + color[1] +
@@ -340,8 +416,8 @@
                 color[3] + color[3];
         }
 
-        // Formato esadecimale completo: #AABBCC
-        if (/^#[0-9a-f]{6}$/i.test(color)) {
+        // HEX completo: #AABBCC oppure #AABBCCDD.
+        if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color)) {
             return {
                 r: parseInt(color.slice(1, 3), 16),
                 g: parseInt(color.slice(3, 5), 16),
@@ -349,48 +425,130 @@
             };
         }
 
-        // Supporto per colori CSS come rgb(), hsl()
-        // e nomi di colori riconosciuti dal browser.
-        const canvas = document.createElement("canvas");
-        const context = canvas.getContext("2d");
+        // RGB / RGBA.
+        const rgb = color.match(
+            /^rgba?\(\s*([\d.]+)%?\s*,\s*([\d.]+)%?\s*,\s*([\d.]+)%?/i
+        );
 
-        if (!context) return null;
+        if (rgb) {
+            const values = rgb.slice(1, 4).map(Number);
+            const isPercentage = /%/.test(color.split(")")[0]);
 
-        context.fillStyle = "#000000";
-        context.fillStyle = color;
+            const r = clampColor(isPercentage ? values[0] * 2.55 : values[0]);
+            const g = clampColor(isPercentage ? values[1] * 2.55 : values[1]);
+            const b = clampColor(isPercentage ? values[2] * 2.55 : values[2]);
 
-        const normalized = context.fillStyle;
+            if (r === null || g === null || b === null) return null;
 
-        if (/^#[0-9a-f]{6}$/i.test(normalized)) {
-            return {
-                r: parseInt(normalized.slice(1, 3), 16),
-                g: parseInt(normalized.slice(3, 5), 16),
-                b: parseInt(normalized.slice(5, 7), 16)
-            };
+            return { r, g, b };
+        }
+
+        // HSL, nomi CSS e altri colori CSS.
+        try {
+            const canvas = document.createElement("canvas");
+            const context = canvas.getContext("2d");
+
+            if (!context) return null;
+
+            context.fillStyle = "#010203";
+            context.fillStyle = color;
+
+            const normalized = context.fillStyle;
+
+            if (
+                normalized === "#010203" &&
+                color.toLowerCase() !== "#010203"
+            ) {
+                return null;
+            }
+
+            if (/^#[0-9a-f]{6}$/i.test(normalized)) {
+                return {
+                    r: parseInt(normalized.slice(1, 3), 16),
+                    g: parseInt(normalized.slice(3, 5), 16),
+                    b: parseInt(normalized.slice(5, 7), 16)
+                };
+            }
+        } catch (error) {
+            console.warn(
+                "[Automatic Cakes] Errore conversione colore CSS:",
+                error
+            );
         }
 
         return null;
     }
 
-    function getIngredientColor(placed) {
-        const definition = getDefinition(placed);
+    // --------------------------------------------------
+    // RICERCA DEI COLORI EREDITATI
+    // --------------------------------------------------
 
-        if (!definition) return null;
+    function getInheritedColor(definition, visited, depth) {
+        if (!definition || typeof definition !== "object") {
+            return null;
+        }
 
-        const candidates = [
-            definition.color,
-            placed.color,
-            definition.color2,
-            placed.color2,
-            definition.color3,
-            placed.color3
+        visited = visited || new Set();
+        depth = depth || 0;
+
+        if (depth > 15 || visited.has(definition)) {
+            return null;
+        }
+
+        visited.add(definition);
+
+        const colorProperties = [
+            "color",
+            "primaryColor",
+            "fillColor",
+            "backgroundColor",
+            "color1",
+            "color2",
+            "color3"
         ];
 
-        for (const candidate of candidates) {
-            const parsed = parseIngredientColor(candidate);
+        for (const property of colorProperties) {
+            const parsed = parseIngredientColor(definition[property]);
 
             if (parsed) {
-                return parsed;
+                return {
+                    rgb: parsed,
+                    source: property
+                };
+            }
+        }
+
+        // Cerca i colori nella definizione genitore.
+        const parentKeys = [
+            "type",
+            "parent",
+            "base",
+            "extends",
+            "ingredientType",
+            "parentId",
+            "baseId"
+        ];
+
+        for (const key of parentKeys) {
+            const parentId = definition[key];
+
+            if (
+                typeof parentId === "string" &&
+                W.ingredients[parentId] &&
+                W.ingredients[parentId] !== definition
+            ) {
+                const inherited = getInheritedColor(
+                    W.ingredients[parentId],
+                    visited,
+                    depth + 1
+                );
+
+                if (inherited) {
+                    return {
+                        rgb: inherited.rgb,
+                        source: key + " -> " + parentId
+                    };
+                }
             }
         }
 
@@ -398,7 +556,72 @@
     }
 
     // --------------------------------------------------
-    // MEDIA ESACDECIMALE DEI COLORI
+    // COLORE DI OGNI INGREDIENTE
+    // --------------------------------------------------
+
+    function getIngredientColor(placed) {
+        if (!placed || typeof placed !== "object") return null;
+
+        const id = getId(placed);
+        const definition = getDefinition(placed);
+
+        // Prima prova il colore effettivo dell'oggetto.
+        const objectProperties = [
+            "color",
+            "primaryColor",
+            "fillColor",
+            "backgroundColor",
+            "color1"
+        ];
+
+        for (const property of objectProperties) {
+            const parsed = parseIngredientColor(placed[property]);
+
+            if (parsed) {
+                return {
+                    rgb: parsed,
+                    source: "oggetto." + property
+                };
+            }
+        }
+
+        // Poi prova la definizione e i suoi genitori.
+        const inherited = getInheritedColor(definition);
+
+        if (inherited) {
+            return inherited;
+        }
+
+        // Ultimo tentativo: proprietà aggiuntive.
+        if (definition && definition !== placed) {
+            for (const property of objectProperties) {
+                const parsed = parseIngredientColor(
+                    definition[property]
+                );
+
+                if (parsed) {
+                    return {
+                        rgb: parsed,
+                        source: "definizione." + property
+                    };
+                }
+            }
+        }
+
+        console.warn(
+            "[Automatic Cakes] Colore non trovato:",
+            id,
+            "Oggetto:",
+            placed,
+            "Definizione:",
+            definition
+        );
+
+        return null;
+    }
+
+    // --------------------------------------------------
+    // MEDIA RGB E COLORE ESAGDECIMALE
     // --------------------------------------------------
 
     function createCakeColor(ingredients) {
@@ -408,28 +631,41 @@
         let count = 0;
 
         ingredients.forEach(ingredient => {
-            const color = getIngredientColor(ingredient);
+            const result = getIngredientColor(ingredient);
 
-            if (!color) {
+            if (!result) {
                 console.warn(
-                    "[Automatic Cakes] Colore non trovato:",
-                    getId(ingredient),
-                    "- uso grigio neutro."
+                    "[Automatic Cakes] Ingrediente senza colore leggibile:",
+                    getId(ingredient)
                 );
-
-                totalR += 128;
-                totalG += 128;
-                totalB += 128;
-            } else {
-                totalR += color.r;
-                totalG += color.g;
-                totalB += color.b;
+                return;
             }
 
+            totalR += result.rgb.r;
+            totalG += result.rgb.g;
+            totalB += result.rgb.b;
             count++;
+
+            console.log(
+                "[Automatic Cakes] Colore recuperato:",
+                getId(ingredient),
+                result.rgb,
+                "Fonte:",
+                result.source
+            );
         });
 
-        count = Math.max(1, count);
+        if (count === 0) {
+            console.error(
+                "[Automatic Cakes] Nessun colore recuperabile. Controllare le definizioni degli ingredienti."
+            );
+
+            return {
+                color: "#808080",
+                color2: "#808080",
+                color3: "#808080"
+            };
+        }
 
         const r = Math.round(totalR / count);
         const g = Math.round(totalG / count);
@@ -442,14 +678,22 @@
         const averageColor =
             "#" + toHex(r) + toHex(g) + toHex(b);
 
-        console.log("[Automatic Cakes] Media RGB:", {
-            r: r,
-            g: g,
-            b: b
-        });
+        console.log(
+            "[Automatic Cakes] Ingredienti con colore:",
+            count,
+            "/",
+            ingredients.length
+        );
 
         console.log(
-            "[Automatic Cakes] Colore esadecimale:",
+            "[Automatic Cakes] Media RGB:",
+            r,
+            g,
+            b
+        );
+
+        console.log(
+            "[Automatic Cakes] COLORE FINALE:",
             averageColor
         );
 
@@ -502,25 +746,24 @@
 
         const cakeId = createUniqueCakeId(parts);
 
-        // Il colore deriva dai colori reali di tutti gli oggetti.
-        // Non viene calcolato tramite parts[].
+        // La media usa gli oggetti selezionati, non parts[].
         const colors = createCakeColor(state.selected);
 
         const cakeDefinition = {
             name: cakeId,
             id: cakeId,
 
-            // Forma e dimensioni maggiorate.
+            // Cilindro più grande.
             shape: "cylinder",
             size: 2.5,
             scale: 2.5,
 
-            // Media dei colori di tutti gli ingredienti.
+            // Media RGB convertita in HEX.
             color: colors.color,
             color2: colors.color2,
             color3: colors.color3,
 
-            // Conserva l'identità dei componenti.
+            // Identità dei componenti.
             cakeIngredients: parts.slice(),
 
             // Stato della preparazione.
@@ -531,7 +774,7 @@
             automaticCake: true
         };
 
-        // Registra l'ingrediente nel gioco.
+        // Registra l'ingrediente.
         try {
             W.addIngredient(cakeId, cakeDefinition);
 
@@ -546,7 +789,7 @@
             return;
         }
 
-        // Registra la ricetta quando disponibile.
+        // Registra la ricetta, se disponibile.
         if (typeof W.addRecipe === "function") {
             try {
                 const recipeParts = parts.slice().sort();
@@ -574,7 +817,7 @@
             }
         }
 
-        // Trasforma l'impasto nella torta finita.
+        // Trasforma l'impasto nella torta.
         Object.assign(dough, cakeDefinition);
 
         dough.id = cakeId;
@@ -599,7 +842,6 @@
         console.log("[Automatic Cakes] TORTA CREATA");
         console.log("[Automatic Cakes] ID finale:", cakeId);
         console.log("[Automatic Cakes] Ingredienti:", parts);
-        console.log("[Automatic Cakes] Numero componenti:", parts.length);
         console.log("[Automatic Cakes] Colore medio:", colors.color);
         console.log("[Automatic Cakes] Dimensione:", 2.5);
         console.log("------------------------------------");
@@ -613,7 +855,7 @@
             "Torta pronta! ID: " + cakeId;
 
         panel.querySelector("#ac-progress").textContent =
-            "Tutti gli ingredienti sono stati sostituiti dalla torta.";
+            "Ingredienti sostituiti dalla torta. Colore: " + colors.color;
 
         setTimeout(function () {
             reset();
@@ -657,7 +899,11 @@
             state.selected.push(placed);
             state.phase = "sauce";
 
-            console.log("[Automatic Cakes] Impasto selezionato:", id);
+            console.log(
+                "[Automatic Cakes] Impasto selezionato:",
+                id
+            );
+
             updatePanel();
             return;
         }
@@ -673,7 +919,10 @@
             state.sauce = placed;
             state.selected.push(placed);
 
-            console.log("[Automatic Cakes] Salsa selezionata:", id);
+            console.log(
+                "[Automatic Cakes] Salsa selezionata:",
+                id
+            );
 
             if (state.extraCount === 0) {
                 buildCake();
@@ -686,7 +935,7 @@
         }
 
         if (state.phase === "extras") {
-            // Accetta qualsiasi ingrediente con un ID recuperabile.
+            // Nessuna lista predefinita di ingredienti ammessi.
             state.selected.push(placed);
 
             console.log(
@@ -739,12 +988,15 @@
         createCakeId: createCakeId,
         createCakeColor: createCakeColor,
         getId: getId,
-        getDefinition: getDefinition
+        getDefinition: getDefinition,
+        getIngredientColor: getIngredientColor,
+        parseIngredientColor: parseIngredientColor
     };
 
     console.log("[Automatic Cakes] Versione " + VERSION + " caricata.");
     console.log("[Automatic Cakes] Riconoscimento universale attivo.");
-    console.log("[Automatic Cakes] Media RGB esadecimale attiva.");
+    console.log("[Automatic Cakes] Ricerca colori ereditati attiva.");
+    console.log("[Automatic Cakes] Media RGB in HEX attiva.");
     console.log("[Automatic Cakes] Tool registrato:", TOOL_ID);
 
 })();
