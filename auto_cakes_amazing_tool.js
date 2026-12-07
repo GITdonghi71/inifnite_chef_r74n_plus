@@ -3,7 +3,7 @@
     "use strict";
 
     const W = window;
-    const VERSION = 3;
+    const VERSION = 4;
     const TOOL_ID = "automatic_cakes";
     const PANEL_ID = "automatic-cakes-panel";
 
@@ -138,18 +138,18 @@
             progress.textContent = "";
         } else if (state.phase === "dough") {
             instructions.textContent =
-                "Clicca una volta sull'impasto prodotto da Dough Maker.";
+                "Clicca sull'impasto prodotto da Dough Maker.";
             progress.textContent = "Passaggio 1: impasto";
         } else if (state.phase === "sauce") {
             instructions.textContent =
-                "Clicca una volta sulla salsa prodotta da Sauce Maker.";
+                "Clicca sulla salsa prodotta da Sauce Maker.";
             progress.textContent = "Passaggio 2: salsa";
         } else if (state.phase === "extras") {
             instructions.textContent =
-                "Seleziona gli ingredienti aggiuntivi.";
+                "Seleziona gli ingredienti aggiuntivi: qualsiasi tipo è accettato.";
             progress.textContent =
                 "Ingredienti aggiuntivi: " +
-                state.selected.length + " / " + state.extraCount;
+                (state.selected.length - 2) + " / " + state.extraCount;
         } else {
             instructions.textContent = "Preparazione della torta...";
         }
@@ -197,15 +197,34 @@
     }
 
     // --------------------------------------------------
-    // IDENTIFICAZIONE INGREDIENTI
+    // IDENTIFICAZIONE UNIVERSALE DEGLI INGREDIENTI
     // --------------------------------------------------
 
     function getId(placed) {
-        if (!placed) return null;
+        if (!placed || typeof placed !== "object") return null;
 
-        if (typeof placed.id === "string") return placed.id;
-        if (typeof placed.ingredientId === "string") {
-            return placed.ingredientId;
+        const candidates = [
+            placed.id,
+            placed.ingredientId,
+            placed.ingredientID,
+            placed.key
+        ];
+
+        for (const candidate of candidates) {
+            if (
+                typeof candidate === "string" &&
+                candidate.trim().length > 0
+            ) {
+                return candidate.trim();
+            }
+        }
+
+        // Cerca anche eventuali definizioni registrate
+        // che corrispondono direttamente all'oggetto.
+        for (const id of Object.keys(W.ingredients)) {
+            if (W.ingredients[id] === placed) {
+                return id;
+            }
         }
 
         return null;
@@ -213,33 +232,61 @@
 
     function getDefinition(placed) {
         const id = getId(placed);
-        if (!id) return null;
 
-        return W.ingredients[id] || placed;
+        if (id && W.ingredients[id]) {
+            return W.ingredients[id];
+        }
+
+        return placed || null;
+    }
+
+    function hasMetadata(definition, placed, keys) {
+        for (const key of keys) {
+            if (
+                definition &&
+                definition[key] !== undefined &&
+                definition[key] !== null &&
+                definition[key] !== false
+            ) {
+                return true;
+            }
+
+            if (
+                placed &&
+                placed[key] !== undefined &&
+                placed[key] !== null &&
+                placed[key] !== false
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     function isDough(placed) {
         const definition = getDefinition(placed);
 
-        return !!(
-            definition &&
-            (definition.doughMaker === true ||
-             placed.doughMaker === true)
-        );
+        return hasMetadata(definition, placed, [
+            "doughMaker",
+            "doughIngredients",
+            "doughOriginalIngredients",
+            "doughCombination"
+        ]);
     }
 
     function isSauce(placed) {
         const definition = getDefinition(placed);
 
-        return !!(
-            definition &&
-            (definition.sauceMaker === true ||
-             placed.sauceMaker === true)
-        );
+        return hasMetadata(definition, placed, [
+            "sauceMaker",
+            "sauceIngredients",
+            "sauceOriginalIngredients"
+        ]);
     }
 
     // --------------------------------------------------
-    // ID E COLORE DELLA TORTA
+    // ID DELLA TORTA
     // --------------------------------------------------
 
     function cleanId(value) {
@@ -252,10 +299,35 @@
     function createCakeId(parts) {
         const ids = parts
             .map(part => cleanId(part))
+            .filter(Boolean)
             .sort();
 
         return "cake_" + ids.join("_");
     }
+
+    function createUniqueCakeId(parts) {
+        const baseId = createCakeId(parts);
+        const existing = W.ingredients[baseId];
+
+        if (!existing || existing.automaticCake === true) {
+            return baseId;
+        }
+
+        // Evita di sovrascrivere un ingrediente di un'altra mod.
+        let index = 2;
+        let candidate = baseId + "_" + index;
+
+        while (W.ingredients[candidate]) {
+            index++;
+            candidate = baseId + "_" + index;
+        }
+
+        return candidate;
+    }
+
+    // --------------------------------------------------
+    // COLORE PROCEDURALE
+    // --------------------------------------------------
 
     function hashString(text) {
         let hash = 2166136261;
@@ -269,24 +341,31 @@
     }
 
     function createCakeColor(parts) {
-        // Ogni componente contribuisce al colore finale.
-        const componentHashes = parts.map(id => hashString(id));
+        const hashes = parts.map(id => hashString(id));
 
-        let hue = 0;
+        let hueX = 0;
+        let hueY = 0;
         let saturation = 0;
         let lightness = 0;
 
-        componentHashes.forEach((hash, index) => {
-            hue += hash % 360;
+        hashes.forEach(hash => {
+            const hue = (hash % 360) * Math.PI / 180;
+
+            hueX += Math.cos(hue);
+            hueY += Math.sin(hue);
+
             saturation += 45 + ((hash >>> 8) % 31);
             lightness += 40 + ((hash >>> 16) % 21);
         });
 
-        const count = componentHashes.length || 1;
+        const count = hashes.length || 1;
 
-        hue = Math.round(hue / count) % 360;
+        let hue = Math.atan2(hueY, hueX) * 180 / Math.PI;
+        if (hue < 0) hue += 360;
+
         saturation = Math.round(saturation / count);
         lightness = Math.round(lightness / count);
+        hue = Math.round(hue);
 
         return {
             color: `hsl(${hue}, ${saturation}%, ${lightness}%)`,
@@ -296,7 +375,7 @@
     }
 
     // --------------------------------------------------
-    // CREAZIONE DELLA TORTA
+    // PIANO DI LAVORO
     // --------------------------------------------------
 
     function getCurrentObjects() {
@@ -311,17 +390,31 @@
         return W.viewData[W.currentView].total;
     }
 
+    // --------------------------------------------------
+    // CREAZIONE DELLA TORTA
+    // --------------------------------------------------
+
     function buildCake() {
         const parts = state.selected.map(item => getId(item));
 
-        if (parts.length < 2) {
+        if (parts.length < 2 || parts.some(id => !id)) {
             console.error(
-                "[Automatic Cakes] Servono almeno due componenti."
+                "[Automatic Cakes] Componenti non identificabili."
             );
             return;
         }
 
-        const cakeId = createCakeId(parts);
+        const objects = getCurrentObjects();
+        const dough = state.dough;
+
+        if (!objects || !dough || !objects.includes(dough)) {
+            console.error(
+                "[Automatic Cakes] Impasto o piano di lavoro non trovato."
+            );
+            return;
+        }
+
+        const cakeId = createUniqueCakeId(parts);
         const colors = createCakeColor(parts);
 
         const cakeDefinition = {
@@ -333,13 +426,14 @@
             size: 1.5,
             scale: 1.5,
 
-            // Colori generati dai componenti
+            // Colori derivati da tutti i componenti
             color: colors.color,
             color2: colors.color2,
             color3: colors.color3,
 
-            // Componenti utilizzati
+            // Componenti originali e derivati
             parts: parts.slice(),
+            cakeIngredients: parts.slice(),
 
             // Stato della preparazione
             type: "solid",
@@ -350,16 +444,27 @@
         };
 
         // Registra l'ingrediente nel gioco.
-        if (!W.ingredients[cakeId]) {
+        try {
             W.addIngredient(cakeId, cakeDefinition);
-        } else {
-            Object.assign(W.ingredients[cakeId], cakeDefinition);
+
+            // Alcune implementazioni dell'API non aggiornano
+            // immediatamente l'oggetto globale.
+            if (!W.ingredients[cakeId]) {
+                W.ingredients[cakeId] = cakeDefinition;
+            }
+        } catch (error) {
+            console.error(
+                "[Automatic Cakes] Errore registrazione torta:",
+                error
+            );
+            return;
         }
 
-        // Registra anche la ricetta, se l'API è disponibile.
+        // Registra la ricetta quando disponibile.
         if (typeof W.addRecipe === "function") {
             try {
                 const recipeParts = parts.slice().sort();
+
                 W.addRecipe(
                     "&stack:" + recipeParts.join("+"),
                     cakeId
@@ -372,22 +477,11 @@
             }
         }
 
-        // Sostituisce gli ingredienti selezionati con la torta.
-        const objects = getCurrentObjects();
-        const dough = state.dough;
-
-        if (!objects || !dough) {
-            console.error(
-                "[Automatic Cakes] Non riesco a trovare il piano di lavoro."
-            );
-            return;
-        }
-
         const anchorX = dough.x;
         const anchorY = dough.y;
         const anchorR = dough.r;
 
-        // Rimuove tutti gli oggetti selezionati dal piano.
+        // Rimuove tutti gli oggetti selezionati.
         for (let i = objects.length - 1; i >= 0; i--) {
             if (state.selected.includes(objects[i])) {
                 objects.splice(i, 1);
@@ -408,7 +502,10 @@
             try {
                 W.updateSize(dough);
             } catch (error) {
-                console.warn("[Automatic Cakes] updateSize:", error);
+                console.warn(
+                    "[Automatic Cakes] updateSize:",
+                    error
+                );
             }
         }
 
@@ -416,6 +513,7 @@
         console.log("[Automatic Cakes] TORTA CREATA");
         console.log("[Automatic Cakes] ID finale:", cakeId);
         console.log("[Automatic Cakes] Parts:", parts);
+        console.log("[Automatic Cakes] Numero componenti:", parts.length);
         console.log("[Automatic Cakes] Colori:", colors);
         console.log("------------------------------------");
 
@@ -423,11 +521,12 @@
         updatePanel();
 
         const panel = createPanel();
+
         panel.querySelector("#ac-instructions").textContent =
             "Torta pronta! ID: " + cakeId;
 
         panel.querySelector("#ac-progress").textContent =
-            "Tutti gli ingredienti sono stati sostituiti dalla torta.";
+            "Tutti gli ingredienti selezionati sono stati sostituiti dalla torta.";
 
         setTimeout(function () {
             reset();
@@ -435,7 +534,7 @@
     }
 
     // --------------------------------------------------
-    // SELEZIONE CON UN SOLO CLIC
+    // SELEZIONE DEGLI INGREDIENTI
     // --------------------------------------------------
 
     function selectIngredient(placed) {
@@ -444,19 +543,25 @@
         const id = getId(placed);
 
         if (!id) {
-            console.warn("[Automatic Cakes] Oggetto senza ID valido.");
+            console.warn(
+                "[Automatic Cakes] Oggetto senza identificativo recuperabile:",
+                placed
+            );
             return;
         }
 
         if (state.selected.includes(placed)) {
-            console.warn("[Automatic Cakes] Ingrediente già selezionato.");
+            console.warn(
+                "[Automatic Cakes] Oggetto già selezionato:",
+                id
+            );
             return;
         }
 
         if (state.phase === "dough") {
             if (!isDough(placed)) {
                 console.warn(
-                    "[Automatic Cakes] Seleziona prima un impasto di Dough Maker."
+                    "[Automatic Cakes] Seleziona un impasto di Dough Maker."
                 );
                 return;
             }
@@ -473,7 +578,7 @@
         if (state.phase === "sauce") {
             if (!isSauce(placed)) {
                 console.warn(
-                    "[Automatic Cakes] Ora seleziona una salsa di Sauce Maker."
+                    "[Automatic Cakes] Seleziona una salsa di Sauce Maker."
                 );
                 return;
             }
@@ -494,11 +599,13 @@
         }
 
         if (state.phase === "extras") {
-            // Accetta ingredienti di base e ingredienti creati da altre mod.
+            // NESSUNA lista di ingredienti consentiti.
+            // Accetta ingredienti base, mod, derivati,
+            // trasformati e creati da strumenti esterni.
             state.selected.push(placed);
 
             console.log(
-                "[Automatic Cakes] Ingrediente aggiuntivo:",
+                "[Automatic Cakes] Ingrediente accettato:",
                 id
             );
 
@@ -538,17 +645,20 @@
     });
 
     // --------------------------------------------------
-    // ESPORTAZIONE E CONFERMA
+    // ESPORTAZIONE
     // --------------------------------------------------
 
     W.AutomaticCakes = {
         version: VERSION,
         reset: reset,
         createCakeId: createCakeId,
-        createCakeColor: createCakeColor
+        createCakeColor: createCakeColor,
+        getId: getId,
+        getDefinition: getDefinition
     };
 
     console.log("[Automatic Cakes] Versione " + VERSION + " caricata.");
+    console.log("[Automatic Cakes] Riconoscimento ingredienti universale attivo.");
     console.log("[Automatic Cakes] Tool registrato:", TOOL_ID);
 
 })();
