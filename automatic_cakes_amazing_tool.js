@@ -804,34 +804,14 @@ console.log("[Automatic Cakes] FILE LETTO");
 
     createPanel();
 
-    W.addTool(TOOL_ID, {
-        name: "🎂 Automatic Cakes",
-
-        // Icona emoji del tool.
-        icon: "🎂",
-        emoji: "🎂",
-
-        color: "#bd895b",
-        shape: "solid",
-
-        onSelect: function () {
-            createPanel();
-
-            const panel = document.getElementById(PANEL_ID);
-
-            if (panel) panel.style.display = "block";
-
-            if (state.phase === "configure") {
-                status("Scegli e conferma il numero di ingredienti.");
-            } else if (state.phase === "completed") {
-                status("Premi Nuova torta / Azzera per iniziare.");
-            }
-        },
-
-        func: function (placed) {
-            selectIngredient(placed);
-        }
-    });
+    addTool("automatic_cakes", {
+    name: "🎂 Automatic Cakes",
+    color: "#bd895b",
+    shape: "solid",
+    func: function(placed) {
+        selectIngredient(placed);
+    }
+});
 
     // --------------------------------------------------
     // API PUBBLICA
