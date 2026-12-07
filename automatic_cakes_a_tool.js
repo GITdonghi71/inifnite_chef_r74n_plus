@@ -1,4 +1,4 @@
-
+console.log("[Automatic Cakes] FILE LETTO");
 (function () {
     "use strict";
 
