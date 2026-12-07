@@ -3,12 +3,11 @@
     "use strict";
 
     // =========================================================
-    // DOUGH MAKER - INFINITE CHEF R74N+
+    // DOUGH MAKER V4 - INFINITE CHEF R74N+
     // =========================================================
 
     const TOOL_ID = "dough_maker";
     const PANEL_ID = "doughmaker-panel";
-    const DB_KEY = "infinite_chef_doughmaker_db_v2";
     const REQUIRED_INGREDIENTS = 3;
 
     if (
@@ -28,27 +27,6 @@
     let selectionElement = null;
     let statusElement = null;
     let databaseElement = null;
-
-    // =========================================================
-    // DATABASE
-    // =========================================================
-
-    try {
-        const saved = localStorage.getItem(DB_KEY);
-        const parsed = saved ? JSON.parse(saved) : [];
-        database = Array.isArray(parsed) ? parsed : [];
-    } catch (error) {
-        console.warn("[Dough Maker] Database non leggibile.", error);
-        database = [];
-    }
-
-    function saveDatabase() {
-        try {
-            localStorage.setItem(DB_KEY, JSON.stringify(database));
-        } catch (error) {
-            console.warn("[Dough Maker] Salvataggio fallito.", error);
-        }
-    }
 
     // =========================================================
     // UTILITÀ
@@ -71,19 +49,8 @@
         return def ? String(def.name || id) : id;
     }
 
-    /*
-     * Riconoscimento universale degli ingredienti.
-     *
-     * Non importa se un ingrediente proviene da:
-     * - gioco base
-     * - Sauce Maker
-     * - Innestatore
-     * - Affumicatore
-     * - Caramellizzatore
-     * - altre mod
-     *
-     * È sufficiente che il suo ID esista in ingredients.
-     */
+    // Riconosce qualsiasi ingrediente registrato nel gioco.
+    // Comprende ingredienti normali, derivati e impasti.
 
     function getId(placed) {
         if (typeof placed === "string") {
@@ -122,15 +89,39 @@
         return null;
     }
 
-    function cleanId(value) {
-        return String(value)
-            .toLowerCase()
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .replace(/[^a-z0-9_]+/g, "_")
-            .replace(/_+/g, "_")
-            .replace(/^_+|_+$/g, "")
-            .slice(0, 60);
+    // =========================================================
+    // INGREDIENTI ORIGINALI E DERIVATI
+    // =========================================================
+
+    function getOriginalIngredients(id, visited = new Set()) {
+        if (visited.has(id)) return [];
+
+        visited.add(id);
+
+        const def = getDefinition(id);
+
+        if (!def) return [id];
+
+        const children =
+            def.doughOriginalIngredients ||
+            def.doughIngredients ||
+            def.originalIngredients;
+
+        if (!Array.isArray(children) || !children.length) {
+            return [id];
+        }
+
+        let result = [];
+
+        for (const child of children) {
+            if (typeof child !== "string") continue;
+
+            result.push(
+                ...getOriginalIngredients(child, visited)
+            );
+        }
+
+        return [...new Set(result)];
     }
 
     // =========================================================
@@ -210,13 +201,13 @@
             if (rgb) colors.push(rgb);
         }
 
-        if (!colors.length) {
-            return "#d9bd91";
-        }
+        if (!colors.length) return "#d9bd91";
 
         const average = [0, 1, 2].map(channel =>
-            colors.reduce((sum, rgb) => sum + rgb[channel], 0) /
-            colors.length
+            colors.reduce(
+                (sum, rgb) => sum + rgb[channel],
+                0
+            ) / colors.length
         );
 
         return rgbToHex(
@@ -225,7 +216,7 @@
     }
 
     // =========================================================
-    // CALCOLO DIMENSIONI E COTTURA
+    // DIMENSIONI E TEMPI
     // =========================================================
 
     function calculateProperties(ids) {
@@ -275,8 +266,13 @@
             )
         ));
 
-        const width = Math.round(size * (1.10 + liquid * 0.025));
-        const height = Math.round(size * (0.78 + solid * 0.025));
+        const width = Math.round(
+            size * (1.10 + liquid * 0.025)
+        );
+
+        const height = Math.round(
+            size * (0.78 + solid * 0.025)
+        );
 
         const cookTime = Math.round(
             15 +
@@ -332,8 +328,10 @@
 
         if (!selectedIngredients.length) {
             const empty = document.createElement("div");
+
             empty.textContent =
                 "Clicca 3 ingredienti distinti sul piano.";
+
             empty.style.cssText =
                 "padding:8px;color:#d9c4ac;font-size:12px;";
 
@@ -400,9 +398,11 @@
         title.textContent = "🥣 Dough Maker";
 
         const instructions = document.createElement("p");
+
         instructions.textContent =
-            "Seleziona il tool e clicca tre ingredienti distinti. " +
-            "Sono supportati anche gli ingredienti derivati dalle altre mod.";
+            "Seleziona tre ingredienti distinti. " +
+            "Puoi usare anche salse, affumicati, caramellati, " +
+            "innesti e impasti già creati.";
 
         instructions.style.cssText =
             "font-size:12px;color:#d9c4ac;line-height:1.5;";
@@ -412,6 +412,7 @@
 
         statusElement = document.createElement("div");
         statusElement.dataset.doughStatus = "";
+
         statusElement.style.cssText =
             "margin:9px 0;color:#e8c49b;font-size:12px;";
 
@@ -422,13 +423,15 @@
         );
 
         const separator = document.createElement("hr");
+
         separator.style.cssText =
             "border:0;border-top:1px solid #6c5542;margin:13px 0;";
 
         const databaseTitle = document.createElement("h4");
-        databaseTitle.textContent = "Database impasti";
+        databaseTitle.textContent = "Impasti di questa partita";
 
         const search = document.createElement("input");
+
         search.type = "search";
         search.placeholder = "Cerca un impasto...";
         search.style.cssText =
@@ -475,7 +478,7 @@
     }
 
     // =========================================================
-    // DATABASE VISIVO
+    // DATABASE TEMPORANEO
     // =========================================================
 
     function renderDatabase() {
@@ -483,8 +486,13 @@
 
         databaseElement.replaceChildren();
 
-        const search = panel.querySelector("input[type=search]");
-        const query = String(search?.value || "").toLowerCase().trim();
+        const search = panel.querySelector(
+            "input[type=search]"
+        );
+
+        const query = String(
+            search?.value || ""
+        ).toLowerCase().trim();
 
         const results = database.filter(item => {
             const text = [
@@ -498,8 +506,10 @@
 
         if (!results.length) {
             const empty = document.createElement("div");
-            empty.textContent = "Nessun impasto salvato.";
-            empty.style.cssText = "padding:8px;color:#d9c4ac;";
+
+            empty.textContent = "Nessun impasto creato in questa partita.";
+            empty.style.cssText =
+                "padding:8px;color:#d9c4ac;";
 
             databaseElement.appendChild(empty);
             return;
@@ -517,6 +527,7 @@
             title.textContent = "🥣 " + item.name;
 
             const details = document.createElement("div");
+
             details.style.cssText =
                 "font-size:12px;color:#d9c4ac;margin-top:5px;";
 
@@ -526,25 +537,13 @@
                 " | Dimensione: " + item.size +
                 " | Cottura: " + item.cookTime + " s";
 
-            const cooked = document.createElement("div");
-            cooked.style.cssText =
-                "font-size:12px;margin-top:5px;";
-
-            cooked.style.color = item.cooked
-                ? "#8de0a2"
-                : "#f1c47b";
-
-            cooked.textContent = item.cooked
-                ? "✓ Cotto"
-                : "○ Da cuocere";
-
-            row.append(title, details, cooked);
+            row.append(title, details);
             databaseElement.appendChild(row);
         }
     }
 
     // =========================================================
-    // CREAZIONE E REGISTRAZIONE IMPASTO
+    // CREAZIONE IMPASTO
     // =========================================================
 
     function createDough(ids, placed) {
@@ -555,8 +554,13 @@
         }
 
         for (const id of sorted) {
-            if (!Object.prototype.hasOwnProperty.call(INGREDIENTS, id)) {
-                throw new Error("Ingrediente non registrato: " + id);
+            if (!Object.prototype.hasOwnProperty.call(
+                INGREDIENTS,
+                id
+            )) {
+                throw new Error(
+                    "Ingrediente non registrato: " + id
+                );
             }
         }
 
@@ -576,7 +580,19 @@
         const properties = calculateProperties(sorted);
 
         const readableName =
-            "Impasto di " + sorted.map(getIngredientName).join(", ");
+            "Impasto di " +
+            sorted.map(getIngredientName).join(", ");
+
+        // Conserva anche gli ingredienti originali
+        // contenuti negli impasti usati come ingredienti.
+
+        const originalIngredients = [
+            ...new Set(
+                sorted.flatMap(ingredientId =>
+                    getOriginalIngredients(ingredientId)
+                )
+            )
+        ].sort();
 
         const definition = {
             name: readableName,
@@ -589,12 +605,19 @@
             group: "other",
 
             keywords:
-                "dough impasto bakery baking " + sorted.join(" "),
+                "dough impasto bakery baking " +
+                sorted.join(" ") + " " +
+                originalIngredients.join(" "),
 
             doughMaker: true,
 
+            // Ingredienti utilizzati direttamente.
             doughIngredients: sorted.slice(),
             doughIngredientIds: sorted.slice(),
+
+            // Ingredienti originali anche nei sotto-impasti.
+            doughOriginalIngredients: originalIngredients,
+
             doughCombination: combination,
 
             doughSize: properties.size,
@@ -610,15 +633,15 @@
 
             createdBy: "dough_maker",
             derivationType: "dough",
-            originalIngredients: sorted.slice()
+            originalIngredients: originalIngredients.slice()
         };
 
-        // Registra l'ingrediente con l'ID definitivo.
+        // Registra l'ingrediente nel catalogo globale.
+
         if (!INGREDIENTS[id]) {
             window.addIngredient(id, definition);
         }
 
-        // Verifica e completa la definizione globale.
         if (!INGREDIENTS[id]) {
             INGREDIENTS[id] = {};
         }
@@ -629,10 +652,13 @@
             !INGREDIENTS[id].doughMaker ||
             INGREDIENTS[id].doughCombination !== combination
         ) {
-            throw new Error("Registrazione dell'impasto fallita.");
+            throw new Error(
+                "Registrazione dell'impasto fallita."
+            );
         }
 
-        // Trasforma l'oggetto cliccato.
+        // Trasforma l'oggetto cliccato sul piano.
+
         if (placed && typeof placed === "object") {
             const x = placed.x;
             const y = placed.y;
@@ -649,34 +675,39 @@
                 try {
                     window.updateSize(placed);
                 } catch (error) {
-                    console.warn("[Dough Maker] updateSize:", error);
+                    console.warn(
+                        "[Dough Maker] updateSize:",
+                        error
+                    );
                 }
             }
 
-            // Mantiene le dimensioni calcolate dalla mod.
             placed.id = id;
             placed.width = properties.width;
             placed.height = properties.height;
             placed.size = properties.size;
         }
 
-        // Salva la ricetta.
+        // Database solo in memoria.
+        // Non utilizza localStorage.
+
         const record = {
             id,
             name: readableName,
             ingredients: sorted.slice(),
+            originalIngredients: originalIngredients.slice(),
             combination,
             color,
             size: properties.size,
             width: properties.width,
             height: properties.height,
             cookTime: properties.cookTime,
-            cooked: false,
-            createdBy: "dough_maker",
-            date: new Date().toISOString()
+            createdBy: "dough_maker"
         };
 
-        const index = database.findIndex(item => item.id === id);
+        const index = database.findIndex(
+            item => item.id === id
+        );
 
         if (index >= 0) {
             database[index] = record;
@@ -684,95 +715,27 @@
             database.unshift(record);
         }
 
-        saveDatabase();
         renderDatabase();
 
         showStatus(
             "Impasto creato! ID: " + id +
-            " | Cottura: " + properties.cookTime + " secondi."
+            " | Cottura: " + properties.cookTime +
+            " secondi."
         );
 
         console.log("[Dough Maker] ID:", id);
-        console.log("[Dough Maker] Ingredienti:", sorted);
-        console.log("[Dough Maker] Definizione:", INGREDIENTS[id]);
+        console.log("[Dough Maker] Ingredienti diretti:", sorted);
+        console.log(
+            "[Dough Maker] Ingredienti originali:",
+            originalIngredients
+        );
+        console.log(
+            "[Dough Maker] Definizione:",
+            INGREDIENTS[id]
+        );
         console.log("[Dough Maker] Oggetto:", placed);
 
         return record;
-    }
-
-    // =========================================================
-    // COTTURA
-    // =========================================================
-
-    function startCooking(placed) {
-        const id = getId(placed);
-        const def = id ? INGREDIENTS[id] : null;
-
-        if (!def?.doughMaker && !placed?.doughMaker) {
-            showStatus("Questo oggetto non è un impasto.");
-            return;
-        }
-
-        if (placed.doughCooked || def?.doughCooked) {
-            showStatus("Questo impasto è già cotto.");
-            return;
-        }
-
-        if (placed.doughCooking) {
-            showStatus("La cottura è già in corso.");
-            return;
-        }
-
-        const seconds = Math.max(
-            1,
-            Number(placed.doughCookTime || def.doughCookTime || 15)
-        );
-
-        const startedAt = Date.now();
-
-        placed.doughCooking = true;
-        def.doughCooking = true;
-
-        showStatus("Cottura avviata: " + seconds + " secondi.");
-
-        const timer = setInterval(() => {
-            const elapsed = Math.floor(
-                (Date.now() - startedAt) / 1000
-            );
-
-            const remaining = Math.max(0, seconds - elapsed);
-
-            if (remaining > 0) {
-                showStatus(
-                    "Cottura: " + remaining + " secondi rimanenti."
-                );
-                return;
-            }
-
-            clearInterval(timer);
-
-            placed.doughCooking = false;
-            placed.doughCooked = true;
-            placed.doughBaked = true;
-
-            def.doughCooking = false;
-            def.doughCooked = true;
-            def.doughBaked = true;
-
-            const record = database.find(item => item.id === id);
-
-            if (record) {
-                record.cooked = true;
-                record.cookedDate = new Date().toISOString();
-            }
-
-            saveDatabase();
-            renderDatabase();
-
-            showStatus("Impasto cotto: " + id);
-
-            console.log("[Dough Maker] Cottura completata:", id);
-        }, 500);
     }
 
     // =========================================================
@@ -783,20 +746,20 @@
         const id = getId(placed);
 
         if (!id) {
-            showStatus("Ingrediente non riconosciuto nel catalogo.");
+            showStatus(
+                "Ingrediente non riconosciuto nel catalogo."
+            );
             return;
         }
 
-        const def = INGREDIENTS[id];
-
-        // Gli impasti esistenti avviano la cottura.
-        if (def?.doughMaker || placed.doughMaker) {
-            startCooking(placed);
-            return;
-        }
+        // IMPORTANTE:
+        // Anche gli impasti sono ingredienti selezionabili.
+        // Non vengono più inviati automaticamente alla cottura.
 
         if (selectedIngredients.includes(id)) {
-            showStatus("Ingrediente già selezionato: " + id);
+            showStatus(
+                "Ingrediente già selezionato: " + id
+            );
             return;
         }
 
@@ -805,24 +768,35 @@
         renderSelection();
 
         showStatus(
-            "Ingrediente " + selectedIngredients.length +
-            "/" + REQUIRED_INGREDIENTS + ": " + id
+            "Ingrediente " +
+            selectedIngredients.length +
+            "/" + REQUIRED_INGREDIENTS +
+            ": " + getIngredientName(id)
         );
 
-        if (selectedIngredients.length !== REQUIRED_INGREDIENTS) {
+        if (
+            selectedIngredients.length !== REQUIRED_INGREDIENTS
+        ) {
             return;
         }
 
         const chosen = selectedIngredients.slice();
-        selectedIngredients = [];
 
+        selectedIngredients = [];
         renderSelection();
 
         try {
             createDough(chosen, placed);
         } catch (error) {
-            console.error("[Dough Maker] Errore:", error);
-            showStatus("Errore nella creazione dell'impasto.");
+            console.error(
+                "[Dough Maker] Errore:",
+                error
+            );
+
+            showStatus(
+                "Errore nella creazione dell'impasto: " +
+                error.message
+            );
         }
     }
 
@@ -831,7 +805,9 @@
     // =========================================================
 
     function registerTool() {
-        const controls = document.getElementById("prepControls");
+        const controls = document.getElementById(
+            "prepControls"
+        );
 
         if (!controls) return false;
 
@@ -851,7 +827,10 @@
                 },
 
                 func: function (placed) {
-                    if (!placed || typeof placed !== "object") {
+                    if (
+                        !placed ||
+                        typeof placed !== "object"
+                    ) {
                         showStatus("Oggetto non valido.");
                         return;
                     }
@@ -869,7 +848,9 @@
 
             button.title = "Dough Maker - Crea impasti";
 
-            console.info("[Dough Maker] Tool registrato correttamente.");
+            console.info(
+                "[Dough Maker] Tool registrato correttamente."
+            );
 
             return true;
 
@@ -884,16 +865,18 @@
     }
 
     // =========================================================
-    // API PUBBLICA PER LE ALTRE MOD
+    // API PUBBLICA
     // =========================================================
 
     window.DoughMaker = {
-        version: 3,
+        version: 4,
 
         open: openPanel,
 
         close: function () {
-            if (panel) panel.style.display = "none";
+            if (panel) {
+                panel.style.display = "none";
+            }
         },
 
         reset: resetSelection,
@@ -920,6 +903,8 @@
 
         getDoughId: createDoughId,
 
+        getOriginalIngredients: getOriginalIngredients,
+
         isDough: function (id) {
             return !!INGREDIENTS[id]?.doughMaker;
         }
@@ -939,7 +924,10 @@
         const retry = setInterval(() => {
             attempts++;
 
-            if (registerTool() || attempts >= 40) {
+            if (
+                registerTool() ||
+                attempts >= 40
+            ) {
                 clearInterval(retry);
             }
         }, 250);
@@ -955,6 +943,6 @@
         initialize();
     }
 
-    console.info("[Dough Maker] Versione 3 caricata.");
+    console.info("[Dough Maker] Versione 4 caricata.");
 
 })();
