@@ -1044,7 +1044,7 @@ addTool("impasto_universale", {
 
     color: "#b18b52",
 
-    shape: "solid",
+    shape: "loaf",
 
     spin: true,
 
